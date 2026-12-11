@@ -1,34 +1,21 @@
 <?php
 
+use MediaWiki\CommentStore\CommentStoreComment;
+use MediaWiki\Content\ContentHandler;
 use MediaWiki\MediaWikiServices;
-use MediaWiki\Title\Title;
+use MediaWiki\Page\WikiPage;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Storage\EditResult;
+use MediaWiki\User\User;
+use MediaWiki\User\UserIdentity;
 
 class StandardWikitext {
 
-	/**
-	 * @param array &$ids
-	 */
-	public static function onGetDoubleUnderscoreIDs( &$ids ) {
+	public static function onGetDoubleUnderscoreIDs( array &$ids ) {
 		$ids[] = 'NOSTANDARDWIKITEXT';
 	}
 
-	/**
-	 * @param WikiPage $wikiPage
-	 * @param \MediaWiki\User\UserIdentity $user
-	 * @param string $summary
-	 * @param int $flags
-	 * @param \MediaWiki\Revision\RevisionRecord $revisionRecord
-	 * @param \MediaWiki\Storage\EditResult $editResult
-	 * @return void
-	 */
-	public static function onPageSaveComplete(
-		WikiPage $wikiPage,
-		MediaWiki\User\UserIdentity $user,
-		string $summary,
-		int $flags,
-		MediaWiki\Revision\RevisionRecord $revisionRecord,
-		MediaWiki\Storage\EditResult $editResult
-	) {
+	public static function onPageSaveComplete( WikiPage $wikiPage, UserIdentity $user, string $summary, int $flags, RevisionRecord $revisionRecord, EditResult $editResult ): void {
 		// Prevent infinite loops
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		$account = $config->get( 'StandardWikitextAccount' );
@@ -36,8 +23,14 @@ class StandardWikitext {
 			return;
 		}
 
+		// Guard against edge case
+		$parserOutput = $wikiPage->getParserOutput();
+		if ( !$parserOutput ) {
+			return;
+		}
+
 		// Don't fix pages that are explicitly marked so
-		if ( $wikiPage->getParserOutput()->getPageProperty( 'NOSTANDARDWIKITEXT' ) !== null ) {
+		if ( $parserOutput->getPageProperty( 'NOSTANDARDWIKITEXT' ) !== null ) {
 			return;
 		}
 
@@ -46,15 +39,15 @@ class StandardWikitext {
 			return;
 		}
 
-		// Don't fix redirects
-		$title = $wikiPage->getTitle();
-		if ( $title->isRedirect() ) {
+		// Only fix wikitext pages
+		$content = $wikiPage->getContent();
+		if ( !( $content instanceof WikitextContent ) ) {
 			return;
 		}
 
-		// Only fix wikitext pages
-		$contentModel = $title->getContentModel();
-		if ( $contentModel !== CONTENT_MODEL_WIKITEXT ) {
+		// Don't fix redirects
+		$title = $wikiPage->getTitle();
+		if ( $title->isRedirect() ) {
 			return;
 		}
 
@@ -66,7 +59,6 @@ class StandardWikitext {
 		}
 
 		// Fix the wikitext and check if anything changed
-		$content = $wikiPage->getContent();
 		$wikitext = $content->getText();
 		$fixed = self::fixWikitext( $wikitext );
 		if ( $fixed === $wikitext ) {
@@ -77,12 +69,7 @@ class StandardWikitext {
 		self::saveWikitext( $fixed, $wikiPage );
 	}
 
-	/**
-	 * @param string $wikitext
-	 * @param WikiPage $wikiPage
-	 * @return void
-	 */
-	public static function saveWikitext( string $wikitext, WikiPage $wikiPage ) {
+	public static function saveWikitext( string $wikitext, WikiPage $wikiPage ): void {
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		$account = $config->get( 'StandardWikitextAccount' );
 		$user = User::newSystemUser( $account );
@@ -95,136 +82,107 @@ class StandardWikitext {
 		$updater->saveRevision( $comment, EDIT_SUPPRESS_RC | EDIT_FORCE_BOT | EDIT_MINOR | EDIT_INTERNAL );
 	}
 
-	/**
-	 * @param string $wikitext
-	 * @return array|string|string[]|null
-	 */
-	public static function fixWikitext( string $wikitext ) {
-		// Don't try to fix stuff inside <html> blocks
-		$htmls = self::getElements( '<html>', '</html>', $wikitext );
-		foreach ( $htmls as $i => $html ) {
-			$wikitext = str_replace( $html, "@@@html$i@@@", $wikitext );
-		}
+	public static function fixWikitext( string $wikitext ): string {
+		// Mask special elements
+		$elements = array_merge(
+			self::getElements( '<pre', '</pre>', $wikitext ),
+			self::getElements( '<syntaxhighlight', '</syntaxhighlight>', $wikitext ),
+			self::getElements( '<nowiki>', '</nowiki>', $wikitext ),
+			self::getElements( '<html>', '</html>', $wikitext )
+		);
+		$wikitext = self::maskElements( $elements, $wikitext, 'special' );
 
 		$wikitext = self::fixTemplates( $wikitext );
 		$wikitext = self::fixTables( $wikitext );
 		$wikitext = self::fixLinks( $wikitext );
+		$wikitext = self::fixGalleries( $wikitext );
 		$wikitext = self::fixReferences( $wikitext );
 		$wikitext = self::fixLists( $wikitext );
 		$wikitext = self::fixSections( $wikitext );
 		$wikitext = self::fixCategories( $wikitext );
 		$wikitext = self::fixSpacing( $wikitext );
 
-		// Restore <html> blocks
-		foreach ( $htmls as $i => $html ) {
-			$wikitext = str_replace( "@@@html$i@@@", $html, $wikitext );
-		}
+		// Restore special elements
+		$wikitext = self::unmaskElements( $elements, $wikitext, 'special' );
+
 		return $wikitext;
 	}
 
-	/**
-	 * @param string $wikitext
-	 * @return array|string|string[]
-	 */
-	public static function fixTemplates( string $wikitext ) {
+	public static function fixTemplates( string $wikitext ): string {
 		$templates = self::getElements( '{{', '}}', $wikitext );
 		foreach ( $templates as $template ) {
 
-			// Store original wikitext to be able to replace it later
+			// Save the original wikitext to replace it later
 			$original = $template;
 
 			// Remove outer braces
-			$template = preg_replace( "/^\{\{/", "", $template );
-			$template = preg_replace( "/\}\}$/", "", $template );
+			$template = preg_replace( '/^\{\{/', '', $template );
+			$template = preg_replace( '/\}\}$/', '', $template );
 
-			// Replace all nested templates, tables and links to prevent havoc
-			$subelements = self::getElements( '{{', '}}', $template );
-			$subelements += self::getElements( '{|', '|}', $template );
-			$subelements += self::getElements( '[[', ']]', $template );
-			foreach ( $subelements as $key => $subelement ) {
-				$placeholder = '@@@' . $key . '@@@';
-				$template = str_replace( $subelement, $placeholder, $template );
-			}
+			// Mask all nested templates, tables and links to prevent havoc
+			$subelements = array_merge(
+				self::getElements( '{{', '}}', $template ),
+				self::getElements( '{|', '|}', $template ),
+				self::getElements( '[[', ']]', $template )
+			);
+			$template = self::maskElements( $subelements, $template );
 
 			// Get the template parts
 			$params = explode( '|', $template );
 			$params = array_map( 'trim', $params );
 			$title = array_shift( $params );
 
-			// Inline format
-			if ( strpos( $template, "\n|" ) === false ) {
+			// Decide if the format should be block or inline
+			$block = strpos( $template, "\n|" );
 
-				// Rebuild the template
-				$template = $title;
-				foreach ( $params as $param ) {
-					$parts = explode( '=', $param, 2 );
-					if ( count( $parts ) === 2 ) {
-						$key = trim( $parts[0] );
-						$value = trim( $parts[1] );
-						// Restore newlines before lists
-						$value = preg_replace( "/^([*#])/", "\n$1", $value );
-						if ( $value ) {
-							$template .= "|$key=$value";
-						}
-					} else {
-						$value = trim( $parts[0] );
-						// Restore newlines before lists
-						$value = preg_replace( "/^([*#])/", "\n$1", $value );
-						$template .= "|$value";
-					}
-				}
-
-			// Block format
-			} else {
-				// Force capitalization
+			// Force capitalization in block templates
+			if ( $block ) {
 				$title = ucfirst( $title );
+			}
 
-				// Rebuild the template
-				$template = $title;
-				foreach ( $params as $param ) {
-					$parts = explode( '=', $param, 2 );
-					if ( count( $parts ) === 2 ) {
-						$key = trim( $parts[0] );
-						$value = trim( $parts[1] );
-						// Restore newlines before lists
-						$value = preg_replace( "/^([*#])/", "\n$1", $value );
-						if ( $value ) {
-							$template .= "\n| $key = $value";
-						}
-					} else {
-						$value = trim( $parts[0] );
-						// Restore newlines before lists
-						$value = preg_replace( "/^([*#])/", "\n$1", $value );
-						$template .= "\n| $value";
+			// Rebuild the template
+			$template = $title;
+			foreach ( $params as $param ) {
+				$parts = explode( '=', $param, 2 );
+				$parts = array_map( 'trim', $parts );
+				if ( count( $parts ) === 2 ) {
+					$key = $parts[0];
+					$value = $parts[1];
+					if ( $value === '' ) {
+						continue;
 					}
+					// Restore newlines before lists
+					$value = preg_replace( "/^([*#])/", "\n$1", $value );
+					$template .= $block ? "\n| $key = $value" : "|$key=$value";
+				} else {
+					$value = $parts[0];
+					// Restore newlines before lists
+					$value = preg_replace( "/^([*#])/", "\n$1", $value );
+					$template .= $block ? "\n| $value" : "|$value";
 				}
+			}
+
+			if ( $block ) {
 				$template .= "\n";
 			}
 
-			// Restore replaced subelements
-			foreach ( $subelements as $key => $subelement ) {
-				$placeholder = '@@@' . $key . '@@@';
-				$template = str_replace( $placeholder, $subelement, $template );
-			}
+			// Restore masked subelements
+			$template = self::unmaskElements( $subelements, $template );
 
 			// Restore outer braces
 			$template = '{{' . $template . '}}';
 
-			// Replace original wikitext for fixed one
+			// Replace the original wikitext for the fixed one
 			$wikitext = str_replace( $original, $template, $wikitext );
 		}
 		return $wikitext;
 	}
 
-	/**
-	 * @param string $wikitext
-	 * @return array|string|string[]
-	 */
-	public static function fixTables( string $wikitext ) {
+	public static function fixTables( string $wikitext ): string {
 		$tables = self::getElements( "{|", "\n|}", $wikitext );
 		foreach ( $tables as $table ) {
 
-			// Store original wikitext to replace it later
+			// Save the original wikitext to replace it later
 			$original = $table;
 
 			// Flatten the table
@@ -246,7 +204,7 @@ class StandardWikitext {
 			$table = preg_replace( "/^\|([^ \n}+-])/m", "| $1", $table );
 
 			// Remove empty captions
-			$table = preg_replace( "/^\|\+ *\n/m", "", $table );
+			$table = preg_replace( "/^\|\+ *\n/m", '', $table );
 
 			// Remove newrow after caption
 			$table = preg_replace( "/^(\|\+[^\n]+)\n\|\-/m", "$1", $table );
@@ -266,30 +224,25 @@ class StandardWikitext {
 			// Remove trailing newrow
 			$table = preg_replace( "/\n\|\-\n\|\}$/", "\n|}", $table );
 
-			// Replace original wikitext for fixed one
+			// Replace the original wikitext for the fixed one
 			$wikitext = str_replace( $original, $table, $wikitext );
 		}
 		return $wikitext;
 	}
 
-	/**
-	 * @param string $wikitext
-	 * @return array|string|string[]
-	 */
-	public static function fixLinks( string $wikitext ) {
+	public static function fixLinks( string $wikitext ): string {
 		$links = self::getElements( '[[', ']]', $wikitext );
 		foreach ( $links as $link ) {
 
-			// Store original wikitext to replace it later
+			// Save the original wikitext to replace it later
 			$original = $link;
 
 			// Remove the outer braces
-			$link = preg_replace( "/^\[\[/", '', $link );
-			$link = preg_replace( "/\]\]$/", '', $link );
+			$link = preg_replace( '/^\[\[/', '', $link );
+			$link = preg_replace( '/\]\]$/', '', $link );
 
-			$parts = explode( '|', $link );
-
-			$title = $parts[0];
+			$params = explode( '|', $link );
+			$title = array_shift( $params );
 
 			// Fix fake external link
 			// @todo Make more robust
@@ -299,25 +252,35 @@ class StandardWikitext {
 				continue;
 			}
 
-			$params = array_slice( $parts, 1 );
+			// [[Fo%C3%B3]] → [[Foó]]
+			$title = rawurldecode( $title );
+
+			// [[foo_bar]] → [[foo bar]]
+			$title = str_replace( '_', ' ', $title );
 
 			// [[ foo ]] → [[foo]]
 			$title = trim( $title );
 
-			// [[Fo%C3%B3]] → [[Foó]]
-			$title = rawurldecode( $title );
+			// [[Help: Foo]] → [[Help:Foo]]
+			$title = preg_replace( '/^(.+): (.+)$/', '$1:$2', $title );
 
-			// [[test_link]] → [[test link]]
-			$title = str_replace( '_', ' ', $title );
+			// [[help:foo]] → [[Help:Foo]]
+			$title = preg_replace_callback( '/^(.+):(.+)$/', static function ( $matches ) {
+					$namespace = $matches[1];
+					$namespace = ucfirst( $namespace );
+					$pagename = $matches[2];
+					$pagename = ucfirst( $pagename );
+					return $namespace . ':' . $pagename;
+			}, $title );
 
-			$Title = Title::newFromText( $title );
-			if ( !$Title ) {
-				continue;
-			}
-			$namespace = $Title->getNamespace();
+			// [[file: Foo.jpg]] → [[File:Foo.jpg]]
+			$title = preg_replace( '/^File: */i', 'File:', $title );
+
+			// [[image: Foo.jpg]] → [[File:Foo.jpg]]
+			$title = preg_replace( '/^Image: */i', 'File:', $title );
 
 			// File link: [[File:Foo.jpg|thumb|Caption with [[sub_link]].]]
-			if ( $namespace === 6 ) {
+			if ( preg_match( '/^File:/', $title ) ) {
 
 				$link = $title;
 				foreach ( $params as $param ) {
@@ -326,7 +289,7 @@ class StandardWikitext {
 					$param = trim( $param );
 
 					// [[File:Foo.jpg|thumb|Caption with [[sub_link]].]] → [[File:Foo.jpg|thumb|Caption with [[sub link]].]]
-					$param = preg_replace_callback( "/\[\[[^\]]+\]\]/", function ( $matches ) {
+					$param = preg_replace_callback( "/\[\[[^\]]+\]\]/", static function ( $matches ) {
 						$link = $matches[0];
 						return self::fixLinks( $link );
 					}, $param );
@@ -366,33 +329,101 @@ class StandardWikitext {
 			// Restore outer braces
 			$link = "[[$link]]";
 
-			// Replace original wikitext for fixed one
+			// Replace the original wikitext for the fixed one
 			$wikitext = str_replace( $original, $link, $wikitext );
 		}
 		return $wikitext;
 	}
 
-	/**
-	 * @param string $wikitext
-	 * @return array|string|string[]|null
-	 */
-	public static function fixReferences( string $wikitext ) {
+	public static function fixGalleries( string $wikitext ): string {
+		$galleries = self::getElements( '<gallery', '</gallery>', $wikitext );
+		foreach ( $galleries as $gallery ) {
+
+			// Save the original wikitext to replace it later
+			$original = $gallery;
+
+			// Remove the opening tag
+			preg_match( '/^<gallery([^>]*)>/', $gallery, $matches );
+			$openingTag = $matches[0];
+			$gallery = str_replace( $openingTag, '', $gallery );
+
+			// @todo Fix attributes
+			$attributes = $matches[1];
+
+			// Remove the closing tag
+			$gallery = preg_replace( '/<\/gallery>/', '', $gallery );
+
+			// Fix each item
+			$items = explode( "\n", $gallery );
+			foreach ( $items as $item ) {
+
+				// Save the original wikitext to replace it later
+				$originalItem = $item;
+
+				// Mask subelements that may cause trouble
+				$subelements = array_merge(
+					self::getElements( '{{', '}}', $item ),
+					self::getElements( '[[', ']]', $item )
+				);
+				$item = self::maskElements( $subelements, $item );
+
+				// Fix namespace
+				$item = preg_replace( '/^File:/i', '', $item );
+				$item = preg_replace( '/^Image:/i', '', $item );
+				$item = 'File:' . $item;
+
+				// Fix filename
+				$item = preg_replace_callback( '/^File:([^|]+)/', static function ( $matches ) {
+					$filename = $matches[1];
+					$filename = str_replace( '_', ' ', $filename );
+					$filename = trim( $filename );
+					$filename = ucfirst( $filename );
+					return 'File:' . $filename;
+				}, $item );
+
+				// Fix spacing
+				$item = preg_replace( '/ *\| */', '|', $item );
+
+				// Remove bogus attributes
+				$item = preg_replace( '/\|thumb/', '', $item );
+				$item = preg_replace( '/\|\d+px/', '', $item );
+				$item = preg_replace( '/\|\d+x\d+px/', '', $item );
+
+				// Unmask subelements
+				$item = self::unmaskElements( $subelements, $item );
+
+				$wikitext = str_replace( $originalItem, $item, $wikitext );
+			}
+
+			// Restore the opening tag
+			$gallery = $openingTag . $gallery;
+
+			// Restore the closing tag
+			$gallery .= '</gallery>';
+
+			// Replace the original wikitext for the fixed one
+			$wikitext = str_replace( $original, $gallery, $wikitext );
+		}
+		return $wikitext;
+	}
+
+	public static function fixReferences( string $wikitext ): string {
 		// Fix spacing
 		$wikitext = preg_replace( "/<ref +name += +/", "<ref name=", $wikitext );
 		$wikitext = preg_replace( "/<ref([^>]+[^ ]+)\/>/", "<ref$1 />", $wikitext );
 
 		// Fix quotes
-		$wikitext = preg_replace( "/<ref name=' *([^']+) *'/", "<ref name=\"$1\"", $wikitext );
-		$wikitext = preg_replace( "/<ref name=([^\" \/>]+)/", "<ref name=\"$1\"", $wikitext );
+		$wikitext = preg_replace( "/<ref name=' *([^']+) *'/", '<ref name="$1"', $wikitext );
+		$wikitext = preg_replace( '/<ref name=([^" \/>]+)/', '<ref name="$1"', $wikitext );
 
 		// Remove spaces or newlines after opening ref tags
 		$wikitext = preg_replace( "/<ref([^>\/]*)>[ \n]+/", "<ref$1>", $wikitext );
 
 		// Fix empty references with name
-		$wikitext = preg_replace( "/<ref name=\"([^\"]+)\"><\/ref>/", "<ref name=\"$1\" />", $wikitext );
+		$wikitext = preg_replace( '/<ref name="([^"]+)"><\/ref>/', '<ref name="$1" />', $wikitext );
 
 		// Remove empty references
-		$wikitext = preg_replace( "/<ref><\/ref>/", "", $wikitext );
+		$wikitext = preg_replace( "/<ref><\/ref>/", '', $wikitext );
 
 		// Remove spaces or newlines around opening ref tags
 		$wikitext = preg_replace( "/[ \n]*<ref([^>\/]*)>[ \n]*/", "<ref$1>", $wikitext );
@@ -407,16 +438,12 @@ class StandardWikitext {
 		return $wikitext;
 	}
 
-	/**
-	 * @param string $wikitext
-	 * @return array|string|string[]|null
-	 */
-	public static function fixLists( string $wikitext ) {
+	public static function fixLists( string $wikitext ): string {
 		// Remove extra spaces between list items
 		$wikitext = preg_replace( "/^([*#]) ?([*#])? ?([*#])?/m", "$1$2$3", $wikitext );
 
 		// Remove empty list items
-		$wikitext = preg_replace( "/^([*#]+)$/m", "", $wikitext );
+		$wikitext = preg_replace( "/^([*#]+)$/m", '', $wikitext );
 
 		// Add initial space to list items
 		$wikitext = preg_replace( "/^([*#]+)([^ ]?)/m", "$1 $2", $wikitext );
@@ -434,11 +461,7 @@ class StandardWikitext {
 		return $wikitext;
 	}
 
-	/**
-	 * @param string $wikitext
-	 * @return array|string|string[]|null
-	 */
-	public static function fixSections( string $wikitext ) {
+	public static function fixSections( string $wikitext ): string {
 		// Fix spacing
 		$wikitext = preg_replace( "/^(=+) *(.+?) *(=+) *$/m", "\n\n$1 $2 $3\n\n", $wikitext );
 		$wikitext = preg_replace( "/\n\n\n+/m", "\n\n", $wikitext );
@@ -457,16 +480,11 @@ class StandardWikitext {
 	 * Move categories to the bottom
 	 * and remove duplicate categories
 	 * @todo Only works in English
-	 *
-	 * @param string $wikitext
-	 * @return array|string|string[]
 	 */
-	public static function fixCategories( string $wikitext ) {
+	public static function fixCategories( string $wikitext ): string {
 		// Don't replace category links inside templates and parser functions
 		$templates = self::getElements( '{{', '}}', $wikitext );
-		foreach ( $templates as $i => $template ) {
-			$wikitext = str_replace( $template, "@@$i@@", $wikitext );
-		}
+		$wikitext = self::maskElements( $templates, $wikitext );
 
 		$count = preg_match_all( "/\n*\[\[ ?[Cc]ategory ?: ?([^]]+) ?\]\]/", $wikitext, $matches );
 		if ( $count ) {
@@ -482,20 +500,14 @@ class StandardWikitext {
 		}
 
 		// Restore templates
-		foreach ( $templates as $i => $template ) {
-			$wikitext = str_replace( "@@$i@@", $template, $wikitext );
-		}
+		$wikitext = self::unmaskElements( $templates, $wikitext );
 
 		return $wikitext;
 	}
 
-	/**
-	 * @param string $wikitext
-	 * @return array|string|string[]|null
-	 */
-	public static function fixSpacing( string $wikitext ) {
+	public static function fixSpacing( string $wikitext ): string {
 		// Give block templates some room
-		$templates = self::getElements( "\n{{", "}}\n", $wikitext );
+		$templates = self::getElements( "\n{{", "\n}}", $wikitext );
 		foreach ( $templates as $template ) {
 			$wikitext = str_replace( $template, "\n$template\n", $wikitext );
 		}
@@ -519,19 +531,12 @@ class StandardWikitext {
 		$wikitext = preg_replace( "/^  {4}/m", " \t\t", $wikitext );
 		$wikitext = preg_replace( "/^  {2}/m", " \t", $wikitext );
 
-		// Fix remaining tabs (for example in <pre> blocks)
-		// @todo Make more robust
-		$wikitext = preg_replace( "/ {4}/", "\t", $wikitext );
-
 		// Remove excessive spaces
 		$wikitext = preg_replace( "/  +/", " ", $wikitext );
 
-		// Remove trailing spaces
-
-		// Exception for code blocks
+		// Remove trailing spaces, except in code blocks
 		$wikitext = preg_replace( "/^ $/m", "@@@", $wikitext );
-		$wikitext = preg_replace( "/ +$/m", "", $wikitext );
-		// Restore code block
+		$wikitext = preg_replace( "/ +$/m", '', $wikitext );
 		$wikitext = preg_replace( "/^@@@$/m", " ", $wikitext );
 
 		// Fix line breaks
@@ -541,23 +546,18 @@ class StandardWikitext {
 		$wikitext = preg_replace( "/^\n\n+/m", "\n", $wikitext );
 
 		// Remove leading newlines
-		$wikitext = preg_replace( "/^\n+/", "", $wikitext );
+		$wikitext = preg_replace( "/^\n+/", '', $wikitext );
 
 		// Remove trailing newlines
-		$wikitext = preg_replace( "/\n+$/", "", $wikitext );
+		$wikitext = preg_replace( "/\n+$/", '', $wikitext );
 
 		return $wikitext;
 	}
 
 	/**
 	 * Helper method to get elements that may have similar elements nested inside
-	 *
-	 * @param string $prefix
-	 * @param string $suffix
-	 * @param string $wikitext
-	 * @return array
 	 */
-	public static function getElements( $prefix, $suffix, $wikitext ) {
+	public static function getElements( string $prefix, string $suffix, string $wikitext ): array {
 		$elements = [];
 		$start = strpos( $wikitext, $prefix );
 		while ( $start !== false ) {
@@ -581,5 +581,27 @@ class StandardWikitext {
 			$start = strpos( $wikitext, $prefix, $start + 1 );
 		}
 		return $elements;
+	}
+
+	/**
+	 * Helper method to replace all the given elements in the given wikitext with unique tokens
+	 */
+	public static function maskElements( array $elements, string $wikitext, string $prefix = '' ): string {
+		foreach ( $elements as $i => $element ) {
+			$token = '@@@' . $prefix . $i . '@@@';
+			$wikitext = str_replace( $element, $token, $wikitext );
+		}
+		return $wikitext;
+	}
+
+	/**
+	 * Helper method to restore all the given elements in the given wikitext
+	 */
+	public static function unmaskElements( array $elements, string $wikitext, string $prefix = '' ): string {
+		foreach ( array_reverse( $elements, true ) as $i => $element ) {
+			$token = '@@@' . $prefix . $i . '@@@';
+			$wikitext = str_replace( $token, $element, $wikitext );
+		}
+		return $wikitext;
 	}
 }

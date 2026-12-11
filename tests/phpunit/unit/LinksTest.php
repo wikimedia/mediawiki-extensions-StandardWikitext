@@ -4,7 +4,7 @@
  * @group Links
  * @covers \StandardWikitext::fixLinks
  */
-class LinksTest extends MediaWikiIntegrationTestCase {
+class LinksTest extends MediaWikiUnitTestCase {
 
 	public function testFixLink(): void {
 		// No changes
@@ -15,12 +15,14 @@ class LinksTest extends MediaWikiIntegrationTestCase {
 		$this->assertEquals( "foo [[bar]] baz", StandardWikitext::fixLinks( "foo [[bar]] baz" ) );
 		$this->assertEquals( "[[foo+bar]]", StandardWikitext::fixLinks( "[[foo+bar]]" ) );
 
-		// Fix fake external links
+		// Fake external links
 		$this->assertEquals( "[https://foo.com]", StandardWikitext::fixLinks( "[[https://foo.com]]" ) );
 		$this->assertEquals( "[https://foo.com Foo]", StandardWikitext::fixLinks( "[[https://foo.com Foo]]" ) );
 
 		// Capitalization
 		$this->assertEquals( "[[Foo|bar]]", StandardWikitext::fixLinks( "[[foo|bar]]" ) );
+		$this->assertEquals( "[[Help:Foo]]", StandardWikitext::fixLinks( "[[help:foo]]" ) );
+		$this->assertEquals( "[[Help:Foo|bar]]", StandardWikitext::fixLinks( "[[help:foo|bar]]" ) );
 
 		// Underscores
 		$this->assertEquals( "[[foo bar]]", StandardWikitext::fixLinks( "[[foo_bar]]" ) );
@@ -30,6 +32,7 @@ class LinksTest extends MediaWikiIntegrationTestCase {
 		// Spacing
 		$this->assertEquals( "[[foo]]", StandardWikitext::fixLinks( "[[ foo ]]" ) );
 		$this->assertEquals( "[[Foo|bar]]", StandardWikitext::fixLinks( "[[ foo | bar ]]" ) );
+		$this->assertEquals( "[[Help:Foo]]", StandardWikitext::fixLinks( "[[Help: Foo]]" ) );
 
 		// Other
 		$this->assertEquals( "[[foo]]", StandardWikitext::fixLinks( "[[foo|foo]]" ) );

@@ -1,13 +1,13 @@
 {
 	"name": "StandardWikitext",
-	"version": "3.0",
+	"version": "4.0",
 	"author": "[https://www.mediawiki.org/wiki/User:Sophivorus Sophivorus]",
 	"url": "https://www.mediawiki.org/wiki/Extension:StandardWikitext",
 	"descriptionmsg": "standardwikitext-desc",
 	"license-name": "GPL-3.0-or-later",
 	"type": "parserhook",
 	"requires": {
-		"MediaWiki": ">= 1.39.4"
+		"MediaWiki": ">= 1.45.0"
 	},
 	"MessagesDirs": {
 		"StandardWikitext": [

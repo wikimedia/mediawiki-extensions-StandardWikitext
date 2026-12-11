@@ -9,7 +9,7 @@ require_once "$IP/maintenance/Maintenance.php";
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Title\Title;
 
-class fixWikitext extends Maintenance {
+class FixWikitext extends Maintenance {
 
 	public function execute() {
 		global $wgStandardWikitextNamespaces;
@@ -47,5 +47,5 @@ class fixWikitext extends Maintenance {
 	}
 }
 
-$maintClass = fixWikitext::class;
+$maintClass = FixWikitext::class;
 require_once RUN_MAINTENANCE_IF_MAIN;
