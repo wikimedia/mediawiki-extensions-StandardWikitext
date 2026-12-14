@@ -261,23 +261,38 @@ class StandardWikitext {
 			// [[ foo ]] → [[foo]]
 			$title = trim( $title );
 
-			// [[Help: Foo]] → [[Help:Foo]]
-			$title = preg_replace( '/^(.+): (.+)$/', '$1:$2', $title );
+			// [[image: Foo.jpg]] → [[File:Foo.jpg]]
+			$title = preg_replace( '/^Image: */i', 'File:', $title );
 
-			// [[help:foo]] → [[Help:Foo]]
-			$title = preg_replace_callback( '/^(.+):(.+)$/', static function ( $matches ) {
+			// @todo i18n?
+			$namespaces = [
+				'Talk',
+				'User',
+				'User talk',
+				'Project',
+				'Project talk',
+				'File',
+				'File talk',
+				'MediaWiki',
+				'MediaWiki talk',
+				'Template',
+				'Template talk',
+				'Help',
+				'Help talk',
+				'Category',
+				'Category talk',
+				'Media',
+				'Special'
+			];
+
+			// [[category: foo]] → [[Category:Foo]]
+			$title = preg_replace_callback( '/^(' . implode( '|', $namespaces ) . '): *(.+)$/i', static function ( $matches ) {
 					$namespace = $matches[1];
 					$namespace = ucfirst( $namespace );
 					$pagename = $matches[2];
 					$pagename = ucfirst( $pagename );
 					return $namespace . ':' . $pagename;
 			}, $title );
-
-			// [[file: Foo.jpg]] → [[File:Foo.jpg]]
-			$title = preg_replace( '/^File: */i', 'File:', $title );
-
-			// [[image: Foo.jpg]] → [[File:Foo.jpg]]
-			$title = preg_replace( '/^Image: */i', 'File:', $title );
 
 			// File link: [[File:Foo.jpg|thumb|Caption with [[sub_link]].]]
 			if ( preg_match( '/^File:/', $title ) ) {
@@ -368,8 +383,8 @@ class StandardWikitext {
 				$item = self::maskElements( $subelements, $item );
 
 				// Fix namespace
-				$item = preg_replace( '/^File:/i', '', $item );
-				$item = preg_replace( '/^Image:/i', '', $item );
+				$item = preg_replace( '/^File: */i', '', $item );
+				$item = preg_replace( '/^Image: */i', '', $item );
 				$item = 'File:' . $item;
 
 				// Fix filename
