@@ -25,6 +25,7 @@ class TemplatesTest extends MediaWikiUnitTestCase {
 	public function testFixBlockTemplates(): void {
 		// No changes
 		$this->assertEquals( "{{Foo\n| a = b\n}}", StandardWikitext::fixTemplates( "{{Foo\n| a = b\n}}" ) );
+		$this->assertEquals( "{{Foo\n| a = \n*b\n*c\n}}", StandardWikitext::fixTemplates( "{{Foo\n| a = \n*b\n*c\n}}" ) );
 
 		// Spacing
 		$this->assertEquals( "{{Foo\n| a = b\n}}", StandardWikitext::fixTemplates( "{{Foo\n|a=b\n}}" ) );
@@ -34,5 +35,9 @@ class TemplatesTest extends MediaWikiUnitTestCase {
 		// Title
 		$this->assertEquals( "{{Foo\n| a = b\n}}", StandardWikitext::fixTemplates( "{{foo\n| a = b\n}}" ) );
 		$this->assertEquals( "{{Foo\n| a = b\n}}", StandardWikitext::fixTemplates( "{{template: foo\n| a = b\n}}" ) );
+
+		// Lists
+		$this->assertEquals( "{{Foo\n| a = \n*b\n*c\n}}", StandardWikitext::fixTemplates( "{{Foo\n| a = *b\n*c\n}}" ) );
+		$this->assertEquals( "{{Foo\n| a = \n*b\n*c\n}}", StandardWikitext::fixTemplates( "{{Foo\n| a = \n\n*b\n*c\n\n}}" ) );
 	}
 }
