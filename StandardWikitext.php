@@ -119,11 +119,12 @@ class StandardWikitext {
 			$template = preg_replace( '/^\{\{/', '', $template );
 			$template = preg_replace( '/\}\}$/', '', $template );
 
-			// Mask all nested templates, tables and links to prevent havoc
+			// Mask nested elements that may contain pipes to prevent havoc
 			$subelements = array_merge(
 				self::getElements( '{{', '}}', $template ),
 				self::getElements( '{|', '|}', $template ),
-				self::getElements( '[[', ']]', $template )
+				self::getElements( '[[', ']]', $template ),
+				self::getElements( '<gallery', '</gallery>', $template )
 			);
 			$template = self::maskElements( $subelements, $template );
 
@@ -131,6 +132,10 @@ class StandardWikitext {
 			$params = explode( '|', $template );
 			$params = array_map( 'trim', $params );
 			$title = array_shift( $params );
+
+			// Fix title
+			$title = str_replace( '_', ' ', $title );
+			$title = preg_replace( '/^Template: */i', '', $title );
 
 			// Decide if the format should be block or inline
 			$block = strpos( $template, "\n|" );

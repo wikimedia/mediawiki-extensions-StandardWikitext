@@ -6,7 +6,7 @@
  */
 class LinksTest extends MediaWikiUnitTestCase {
 
-	public function testFixLink(): void {
+	public function testFixLinks(): void {
 		// No changes
 		$this->assertEquals( "[[foo]]", StandardWikitext::fixLinks( "[[foo]]" ) );
 		$this->assertEquals( "[[foo]]s", StandardWikitext::fixLinks( "[[foo]]s" ) );
@@ -39,7 +39,7 @@ class LinksTest extends MediaWikiUnitTestCase {
 		$this->assertEquals( "[[foó]]", StandardWikitext::fixLinks( "[[fo%C3%B3]]" ) );
 	}
 
-	public function testFixFileLink(): void {
+	public function testFixFileLinks(): void {
 		// No changes
 		$this->assertEquals( "[[File:Foo.jpg]]", StandardWikitext::fixLinks( "[[File:Foo.jpg]]" ) );
 		$this->assertEquals( "[[File:Foo.jpg|thumb]]", StandardWikitext::fixLinks( "[[File:Foo.jpg|thumb]]" ) );
