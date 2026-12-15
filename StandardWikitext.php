@@ -373,6 +373,9 @@ class StandardWikitext {
 			// Remove the closing tag
 			$gallery = preg_replace( '/<\/gallery>/', '', $gallery );
 
+			// Remove any wrapping newlines
+			$gallery = trim( $gallery );
+
 			// Fix each item
 			$items = explode( "\n", $gallery );
 			foreach ( $items as $item ) {
@@ -412,14 +415,17 @@ class StandardWikitext {
 				// Unmask subelements
 				$item = self::unmaskElements( $subelements, $item );
 
-				$wikitext = str_replace( $originalItem, $item, $wikitext );
+				$gallery = str_replace( $originalItem, $item, $gallery );
 			}
+
+			// Wrap the gallery with newlines
+			$gallery = "\n" . $gallery . "\n";
 
 			// Restore the opening tag
 			$gallery = $openingTag . $gallery;
 
 			// Restore the closing tag
-			$gallery .= '</gallery>';
+			$gallery .= "</gallery>";
 
 			// Replace the original wikitext for the fixed one
 			$wikitext = str_replace( $original, $gallery, $wikitext );
