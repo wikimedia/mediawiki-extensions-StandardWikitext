@@ -18,6 +18,9 @@ class ListsTest extends MediaWikiUnitTestCase {
 		$this->assertEquals( "* a\n* c", StandardWikitext::fixLists( "* a\n* \n* c" ) );
 		$this->assertEquals( "* a\n* b\n", StandardWikitext::fixLists( "* a\n* b\n*" ) );
 
+		// Remove trailing line breaks
+		$this->assertEquals( "* a\n* b\n* c", StandardWikitext::fixLists( "* a<br>\n* b<BR>\n* c<br />" ) );
+
 		// Add initial space to list items
 		$this->assertEquals( "* a\n* b\n* c", StandardWikitext::fixLists( "*a\n*b\n*c" ) );
 		$this->assertEquals( "# a\n# b\n# c", StandardWikitext::fixLists( "#a\n#b\n#c" ) );

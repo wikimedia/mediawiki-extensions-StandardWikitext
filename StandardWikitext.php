@@ -318,8 +318,9 @@ class StandardWikitext {
 				}
 
 				// Remove redundant parameters
-				$link = str_replace( 'thumb|right', 'thumb', $link );
-				$link = str_replace( 'right|thumb', 'thumb', $link );
+				if ( str_contains( $link, '|thumb' ) ) {
+					$link = str_replace( '|right', '', $link );
+				}
 				$link = str_replace( '|alt=|', '|', $link );
 
 			// Link with alternative text: [[Title|text]]
@@ -477,6 +478,9 @@ class StandardWikitext {
 		// Add initial space to list items
 		$wikitext = preg_replace( "/^([*#]+)([^ ]?)/m", "$1 $2", $wikitext );
 
+		// Remove line breaks after list items
+		$wikitext = preg_replace( "/^([*#]+[^\n]+)<br ?\/?>/mi", "$1", $wikitext );
+
 		// Remove newlines between lists
 		$wikitext = preg_replace( "/^\n+([*#]+)/m", "$1", $wikitext );
 
@@ -569,7 +573,7 @@ class StandardWikitext {
 		$wikitext = preg_replace( "/^@@@$/m", " ", $wikitext );
 
 		// Fix line breaks
-		$wikitext = preg_replace( "/ *<br ?\/?> */", "<br>", $wikitext );
+		$wikitext = preg_replace( "/ *<br ?\/?> */i", "<br>", $wikitext );
 
 		// Remove excessive newlines
 		$wikitext = preg_replace( "/^\n\n+/m", "\n", $wikitext );
