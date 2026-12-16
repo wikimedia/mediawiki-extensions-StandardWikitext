@@ -120,13 +120,13 @@ class StandardWikitext {
 			$template = preg_replace( '/\}\}$/', '', $template );
 
 			// Mask nested elements that may contain pipes to prevent havoc
-			$subelements = array_merge(
+			$elements = array_merge(
 				self::getElements( '{{', '}}', $template ),
 				self::getElements( '{|', '|}', $template ),
 				self::getElements( '[[', ']]', $template ),
 				self::getElements( '<gallery', '</gallery>', $template )
 			);
-			$template = self::maskElements( $subelements, $template );
+			$template = self::maskElements( $elements, $template );
 
 			// Get the template parts
 			$params = explode( '|', $template );
@@ -172,7 +172,7 @@ class StandardWikitext {
 			}
 
 			// Restore masked subelements
-			$template = self::unmaskElements( $subelements, $template );
+			$template = self::unmaskElements( $elements, $template );
 
 			// Restore outer braces
 			$template = '{{' . $template . '}}';
@@ -269,7 +269,7 @@ class StandardWikitext {
 			// [[image: Foo.jpg]] → [[File:Foo.jpg]]
 			$title = preg_replace( '/^Image: */i', 'File:', $title );
 
-			// @todo i18n?
+			// @todo i18n
 			$namespaces = [
 				'Talk',
 				'User',
@@ -341,7 +341,7 @@ class StandardWikitext {
 					$link = "$title|$text";
 				}
 
-			// Plain link: [[link]]
+			// Plain [[link]]
 			} else {
 				$link = $title;
 			}
@@ -409,6 +409,9 @@ class StandardWikitext {
 
 				// Remove bogus attributes
 				$item = preg_replace( '/\|thumb/', '', $item );
+				$item = preg_replace( '/\|center/', '', $item );
+				$item = preg_replace( '/\|left/', '', $item );
+				$item = preg_replace( '/\|right/', '', $item );
 				$item = preg_replace( '/\|\d+px/', '', $item );
 				$item = preg_replace( '/\|\d+x\d+px/', '', $item );
 
@@ -505,50 +508,50 @@ class StandardWikitext {
 	/**
 	 * Move categories to the bottom
 	 * and remove duplicate categories
-	 * @todo Only works in English
+	 * @todo i18n
 	 */
 	public static function fixCategories( string $wikitext ): string {
-		// Don't replace category links inside templates and parser functions
-		$templates = self::getElements( '{{', '}}', $wikitext );
-		$wikitext = self::maskElements( $templates, $wikitext );
+		// Mask category links in SemanticMediaWiki #ask queries
+		$elements = self::getElements( '{{#ask', '}}', $wikitext );
+		$wikitext = self::maskElements( $elements, $wikitext );
 
-		$count = preg_match_all( "/\n*\[\[ ?[Cc]ategory ?: ?([^]]+) ?\]\]/", $wikitext, $matches );
+		$count = preg_match_all( "/\[\[Category:[^]]+\]\]/", $wikitext, $matches );
 		if ( $count ) {
-			foreach ( $matches[0] as $match ) {
-				$wikitext = str_replace( $match, '', $wikitext );
-			}
-			$categories = $matches[1];
+			$categories = $matches[0];
 			$categories = array_unique( $categories );
 			$wikitext .= "\n";
 			foreach ( $categories as $category ) {
-				$wikitext .= "\n[[Category:$category]]";
+				$wikitext = str_replace( $category, '', $wikitext );
+				$wikitext .= "\n" . $category;
 			}
 		}
 
-		// Restore templates
-		$wikitext = self::unmaskElements( $templates, $wikitext );
+		// Restore #ask queries
+		$wikitext = self::unmaskElements( $elements, $wikitext );
 
 		return $wikitext;
 	}
 
 	public static function fixSpacing( string $wikitext ): string {
-		// Give block templates some room
-		$templates = self::getElements( "\n{{", "\n}}", $wikitext );
+		// Add newlines to simplify regexes
+		$wikitext = "\n$wikitext\n";
+
+		// Give block-level templates some room
+		$templates = self::getElements( "{{", "}}", $wikitext );
 		foreach ( $templates as $template ) {
-			$wikitext = str_replace( $template, "\n$template\n", $wikitext );
+			if ( strpos( $template, "\n|" ) ) {
+				$wikitext = str_replace( $template, "\n\n$template\n\n", $wikitext );
+			}
 		}
 
-		// Give tables some room
-		$tables = self::getElements( "\n{|", "\n|}", $wikitext );
-		foreach ( $tables as $table ) {
-			$wikitext = str_replace( $table, "\n$table\n", $wikitext );
-		}
-
-		// Give standalone file links some room
-		// @todo i18n
-		$links = self::getElements( "\n[[File:", "]]\n", $wikitext );
-		foreach ( $links as $link ) {
-			$wikitext = str_replace( $link, "\n$link\n", $wikitext );
+		// Give other block-level elements some room
+		$blocks = array_merge(
+			self::getElements( "{|", "\n|}", $wikitext ),
+			self::getElements( "\n[[File:", "]]", $wikitext ),
+			self::getElements( "<gallery", "</gallery>", $wikitext )
+		);
+		foreach ( $blocks as $block ) {
+			$wikitext = str_replace( $block, "\n\n$block\n\n", $wikitext );
 		}
 
 		// Fix tabs in code blocks
