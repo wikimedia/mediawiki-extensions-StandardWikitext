@@ -479,7 +479,7 @@ class StandardWikitext {
 		$wikitext = preg_replace( "/^([*#]+)([^ ]?)/m", "$1 $2", $wikitext );
 
 		// Remove line breaks after list items
-		$wikitext = preg_replace( "/^([*#]+[^\n]+)<br ?\/?>/mi", "$1", $wikitext );
+		$wikitext = preg_replace( "/^([*#]+[^\n]+)<br ?\/?>$/mi", "$1", $wikitext );
 
 		// Remove newlines between lists
 		$wikitext = preg_replace( "/^\n+([*#]+)/m", "$1", $wikitext );
@@ -487,9 +487,6 @@ class StandardWikitext {
 		// Give lists some room
 		$wikitext = preg_replace( "/^([^*#][^\n]+)\n([*#])/m", "$1\n\n$2", $wikitext );
 		$wikitext = preg_replace( "/^([*#][^\n]+)\n([^*#])/m", "$1\n\n$2", $wikitext );
-
-		// Restore redirect
-		$wikitext = preg_replace( "/^@@@/", "#", $wikitext );
 
 		return $wikitext;
 	}
@@ -515,8 +512,13 @@ class StandardWikitext {
 	 * @todo i18n
 	 */
 	public static function fixCategories( string $wikitext ): string {
-		// Mask category links in SemanticMediaWiki #ask queries
-		$elements = self::getElements( '{{#ask', '}}', $wikitext );
+		// Mask category links in SemanticMediaWiki #ask queries and include tags
+		$elements = array_merge(
+			self::getElements( '{{#ask', '}}', $wikitext ),
+			self::getElements( "<noinclude>", "</noinclude>", $wikitext ),
+			self::getElements( "<includeonly>", "</includeonly>", $wikitext ),
+			self::getElements( "<onlyinclude>", "</onlyinclude>", $wikitext )
+		);
 		$wikitext = self::maskElements( $elements, $wikitext );
 
 		$count = preg_match_all( "/\[\[Category:[^]]+\]\]/", $wikitext, $matches );
