@@ -26,7 +26,11 @@ class FixWikitext extends Maintenance {
 		$pageIds = $dbr->newSelectQueryBuilder()
 			->select( 'page_id' )
 			->from( 'page' )
-			->where( [ 'page_content_model' => CONTENT_MODEL_WIKITEXT, 'page_namespace' => $namespace ] )
+			->where( [
+				'page_content_model' => CONTENT_MODEL_WIKITEXT,
+				'page_namespace' => $namespace,
+				'page_is_redirect' => 0
+			] )
 			->caller( __METHOD__ )
 			->fetchFieldValues();
 		$services = $this->getServiceContainer();
@@ -49,7 +53,7 @@ class FixWikitext extends Maintenance {
 			}
 
 			// Save the fixed wikitext
-			$this->output( $title->getFullText() );
+			$this->output( $title->getFullURL() );
 			StandardWikitext::saveWikitext( $fixed, $wikiPage );
 			$this->output( ' .. fixed!' . PHP_EOL );
 
