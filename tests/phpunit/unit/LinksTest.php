@@ -57,6 +57,6 @@ class LinksTest extends MediaWikiUnitTestCase {
 		// Other
 		$this->assertEquals( "[[File:Foo.jpg|thumb]]", StandardWikitext::fixLinks( "[[File:Foo.jpg|thumb|right]]" ) );
 		$this->assertEquals( "[[File:Foo.jpg|thumb]]", StandardWikitext::fixLinks( "[[File:Foo.jpg|right|thumb]]" ) );
-		$this->assertEquals( "[[File:Foo.jpg|thumb|300px]]", StandardWikitext::fixLinks( "[[File:Foo.jpg|right|thumb|300px]]" ) );
+		$this->assertEquals( "[[File:Foo.jpg|thumb|300px]]", StandardWikitext::fixLinks( "[[File:Foo.jpg|thumb|300px|right]]" ) );
 	}
 }

@@ -19,5 +19,10 @@ class GalleriesTest extends MediaWikiUnitTestCase {
 		// Spacing
 		$this->assertEquals( "<gallery>\nFile:Foo.jpg\n</gallery>", StandardWikitext::fixGalleries( "<gallery>Foo.jpg</gallery>" ) );
 		$this->assertEquals( "<gallery>\nFile:Foo.jpg\nFile:Bar.png\nFile:Baz.gif\n</gallery>", StandardWikitext::fixGalleries( "<gallery>File:Foo.jpg\nFile:Bar.png\nFile:Baz.gif</gallery>" ) );
+
+		// Params
+		$this->assertEquals( "<gallery>\nFile:Foo.jpg\n</gallery>", StandardWikitext::fixGalleries( "<gallery>File:Foo.jpg|alt=|thumb|500px|right</gallery>" ) );
+		$this->assertEquals( "<gallery>\nFile:Foo.jpg|link=Bar\n</gallery>", StandardWikitext::fixGalleries( "<gallery>File:Foo.jpg|link=[[bar|baz]]</gallery>" ) );
+		$this->assertEquals( "<gallery>\nFile:Foo.jpg|link=https://bar.com\n</gallery>", StandardWikitext::fixGalleries( "<gallery>File:Foo.jpg|link=[https://bar.com baz]</gallery>" ) );
 	}
 }

@@ -246,6 +246,13 @@ class StandardWikitext {
 			$link = preg_replace( '/^\[\[/', '', $link );
 			$link = preg_replace( '/\]\]$/', '', $link );
 
+			// Mask subelements that may contain pipes
+			$elements = array_merge(
+				self::getElements( '{{', '}}', $link ),
+				self::getElements( '[[', ']]', $link )
+			);
+			$link = self::maskElements( $elements, $link );
+
 			$params = explode( '|', $link );
 			$title = array_shift( $params );
 
@@ -299,29 +306,27 @@ class StandardWikitext {
 					return $namespace . ':' . $pagename;
 			}, $title );
 
-			// File link: [[File:Foo.jpg|thumb|Caption with [[sub_link]].]]
+			// File link: [[File:Foo.jpg|thumb|Caption.]]
 			if ( preg_match( '/^File:/', $title ) ) {
-
 				$link = $title;
 				foreach ( $params as $param ) {
-
-					// [[File:Foo.jpg| thumb ]] → [[File:Foo.jpg|thumb]]
-					$param = trim( $param );
-
-					// [[File:Foo.jpg|thumb|Caption with [[sub_link]].]] → [[File:Foo.jpg|thumb|Caption with [[sub link]].]]
-					$param = preg_replace_callback( "/\[\[[^\]]+\]\]/", static function ( $matches ) {
-						$link = $matches[0];
-						return self::fixLinks( $link );
-					}, $param );
-
-					$link .= '|' . $param;
+					$parts = explode( '=', $param, 2 );
+					$parts = array_map( 'trim', $parts );
+					if ( count( $parts ) === 2 ) {
+						$key = $parts[0];
+						$value = $parts[1];
+						if ( $value === '' ) {
+							continue;
+						}
+						$link .= "|$key=$value";
+					} else {
+						$value = $parts[0];
+						if ( $value === 'right' && in_array( 'thumb', $params ) ) {
+							continue;
+						}
+						$link .= "|$value";
+					}
 				}
-
-				// Remove redundant parameters
-				if ( str_contains( $link, '|thumb' ) ) {
-					$link = str_replace( '|right', '', $link );
-				}
-				$link = str_replace( '|alt=|', '|', $link );
 
 			// Link with alternative text: [[Title|text]]
 			} elseif ( $params ) {
@@ -337,7 +342,7 @@ class StandardWikitext {
 				if ( lcfirst( $title ) === $text ) {
 					$link = $text;
 
-				// Else just build the link
+				// [[Foo|bar]]
 				} else {
 					$link = "$title|$text";
 				}
@@ -346,6 +351,9 @@ class StandardWikitext {
 			} else {
 				$link = $title;
 			}
+
+			// Unmask subelements
+			$link = self::unmaskElements( $elements, $link );
 
 			// Restore outer braces
 			$link = "[[$link]]";
@@ -374,8 +382,12 @@ class StandardWikitext {
 			// Remove the closing tag
 			$gallery = preg_replace( '/<\/gallery>/', '', $gallery );
 
-			// Remove any wrapping newlines
-			$gallery = trim( $gallery );
+			// Mask subelements that may cause trouble
+			$elements = array_merge(
+				self::getElements( '{{', '}}', $gallery ),
+				self::getElements( '[[', ']]', $gallery )
+			);
+			$gallery = self::maskElements( $elements, $gallery );
 
 			// Fix each item
 			$items = explode( "\n", $gallery );
@@ -384,52 +396,73 @@ class StandardWikitext {
 				// Save the original wikitext to replace it later
 				$originalItem = $item;
 
-				// Mask subelements that may cause trouble
-				$subelements = array_merge(
-					self::getElements( '{{', '}}', $item ),
-					self::getElements( '[[', ']]', $item )
-				);
-				$item = self::maskElements( $subelements, $item );
-
-				// Fix namespace
-				$item = preg_replace( '/^File: */i', '', $item );
-				$item = preg_replace( '/^Image: */i', '', $item );
-				$item = 'File:' . $item;
+				$params = explode( '|', $item );
+				$params = array_map( 'trim', $params );
 
 				// Fix filename
-				$item = preg_replace_callback( '/^File:([^|]+)/', static function ( $matches ) {
-					$filename = $matches[1];
-					$filename = str_replace( '_', ' ', $filename );
-					$filename = trim( $filename );
-					$filename = ucfirst( $filename );
-					return 'File:' . $filename;
-				}, $item );
+				$filename = array_shift( $params );
+				$filename = preg_replace( '/^File: */i', '', $filename );
+				$filename = preg_replace( '/^Image: */i', '', $filename );
+				$filename = rawurldecode( $filename );
+				$filename = str_replace( '_', ' ', $filename );
+				$filename = trim( $filename );
+				$filename = ucfirst( $filename );
+				$filename = 'File:' . $filename;
 
-				// Fix spacing
-				$item = preg_replace( '/ *\| */', '|', $item );
-
-				// Remove bogus attributes
-				$item = preg_replace( '/\|thumb/', '', $item );
-				$item = preg_replace( '/\|center/', '', $item );
-				$item = preg_replace( '/\|left/', '', $item );
-				$item = preg_replace( '/\|right/', '', $item );
-				$item = preg_replace( '/\|\d+px/', '', $item );
-				$item = preg_replace( '/\|\d+x\d+px/', '', $item );
-
-				// Unmask subelements
-				$item = self::unmaskElements( $subelements, $item );
+				// Rebuild the item
+				$item = $filename;
+				foreach ( $params as $param ) {
+					$parts = explode( '=', $param, 2 );
+					$parts = array_map( 'trim', $parts );
+					if ( count( $parts ) === 2 ) {
+						$key = $parts[0];
+						$value = $parts[1];
+						if ( $value === '' ) {
+							continue;
+						}
+						if ( $key === 'link' ) {
+							$value = self::unmaskElements( $elements, $value );
+							// link=[[foo|bar]] → link=foo
+							if ( preg_match( '/^\[\[.+\]\]$/', $value ) ) {
+								$value = trim( $value, '[]' );
+								$value = explode( '|', $value )[0];
+							// link=[https://example.com example] → link=https://example.com
+							} elseif ( preg_match( '/^\[.+\]$/', $value ) ) {
+								$value = trim( $value, '[]' );
+								$value = explode( ' ', $value )[0];
+							}
+							// link=http://fo%C3%B3 → link=http://foó
+							$value = rawurldecode( $value );
+							// link=foo_bar → link=Foo bar
+							if ( !preg_match( '/^https?:/', $value ) ) {
+								$value = str_replace( '_', ' ', $value );
+								$value = ucfirst( $value );
+							}
+						}
+						$item .= "|$key=$value";
+					} else {
+						$value = $parts[0];
+						if ( in_array( $value, [ 'thumb', 'center', 'left', 'right' ] ) ) {
+							continue;
+						}
+						if ( preg_match( '/\d+px/', $value ) || preg_match( '/\d+x\d+px/', $value ) ) {
+							continue;
+						}
+						$item .= "|$value";
+					}
+				}
 
 				$gallery = str_replace( $originalItem, $item, $gallery );
 			}
 
-			// Wrap the gallery with newlines
-			$gallery = "\n" . $gallery . "\n";
+			// Unmask subelements
+			$gallery = self::unmaskElements( $elements, $gallery );
 
-			// Restore the opening tag
-			$gallery = $openingTag . $gallery;
+			// <gallery>Foo.jpg</gallery> → <gallery>\nFoo.jpg\n</gallery>
+			$gallery = "\n" . trim( $gallery ) . "\n";
 
-			// Restore the closing tag
-			$gallery .= "</gallery>";
+			// Restore the tags
+			$gallery = $openingTag . $gallery . "</gallery>";
 
 			// Replace the original wikitext for the fixed one
 			$wikitext = str_replace( $original, $gallery, $wikitext );
