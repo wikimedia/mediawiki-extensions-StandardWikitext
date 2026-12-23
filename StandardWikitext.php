@@ -654,7 +654,9 @@ class StandardWikitext {
 	/**
 	 * Helper method to replace all the given elements in the given wikitext with unique tokens
 	 */
-	public static function maskElements( array $elements, string $wikitext, string $prefix = '' ): string {
+	public static function maskElements( array &$elements, string $wikitext, string $prefix = '' ): string {
+		// Sort elements by length to replace outer elements before nested elements
+		usort( $elements, static fn ( $a, $b ) => strlen( $b ) - strlen( $a ) );
 		foreach ( $elements as $i => $element ) {
 			$position = strpos( $wikitext, $element );
 			if ( $position !== false ) {
@@ -668,8 +670,9 @@ class StandardWikitext {
 	/**
 	 * Helper method to restore all the given elements in the given wikitext
 	 */
-	public static function unmaskElements( array $elements, string $wikitext, string $prefix = '' ): string {
-		foreach ( array_reverse( $elements, true ) as $i => $element ) {
+	public static function unmaskElements( array &$elements, string $wikitext, string $prefix = '' ): string {
+		$elements = array_reverse( $elements, true );
+		foreach ( $elements as $i => $element ) {
 			$token = '@@@' . $prefix . $i . '@@@';
 			$wikitext = str_replace( $token, $element, $wikitext );
 		}
