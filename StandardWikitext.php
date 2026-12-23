@@ -167,7 +167,7 @@ class StandardWikitext {
 				}
 			}
 
-			if ( $block ) {
+			if ( $block && $template !== $title ) {
 				$template .= "\n";
 			}
 
@@ -656,8 +656,11 @@ class StandardWikitext {
 	 */
 	public static function maskElements( array $elements, string $wikitext, string $prefix = '' ): string {
 		foreach ( $elements as $i => $element ) {
-			$token = '@@@' . $prefix . $i . '@@@';
-			$wikitext = str_replace( $element, $token, $wikitext );
+			$position = strpos( $wikitext, $element );
+			if ( $position !== false ) {
+				$token = '@@@' . $prefix . $i . '@@@';
+				$wikitext = substr_replace( $wikitext, $token, $position, strlen( $element ) );
+			}
 		}
 		return $wikitext;
 	}
